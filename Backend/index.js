@@ -271,12 +271,13 @@ async function sendSecurityTest(target, code, recovery = false) {
     const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
       method:"POST", body:new URLSearchParams({client_id:process.env.GMAIL_CLIENT_ID,client_secret:process.env.GMAIL_CLIENT_SECRET,refresh_token:process.env.GMAIL_REFRESH_TOKEN,grant_type:"refresh_token"}), signal:AbortSignal.timeout(10000)
     });
-    if (!tokenResponse.ok) fail("No se pudo autorizar Gmail.",502);
+    if (!tokenResponse.ok) { const detail=await tokenResponse.json().catch(()=>({})); console.error("[gmail] OAuth failed",tokenResponse.status,String(detail.error||"unknown").replace(/[^a-z_]/gi,"").slice(0,60)); fail("No se pudo autorizar Gmail.",502); }
     const {access_token} = await tokenResponse.json();
     if (!access_token) fail("No se pudo autorizar Gmail.",502);
     const raw = Buffer.from(["From: "+sender,"To: "+target,"Subject: =?UTF-8?B?"+Buffer.from(subject).toString("base64")+"?=","MIME-Version: 1.0","Content-Type: text/plain; charset=UTF-8","Content-Transfer-Encoding: base64","",Buffer.from(body).toString("base64")].join("\r\n")).toString("base64url");
     const response = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send",{method:"POST",headers:{Authorization:"Bearer "+access_token,"Content-Type":"application/json"},body:JSON.stringify({raw}),signal:AbortSignal.timeout(10000)});
-    if (!response.ok) fail("No se pudo enviar el correo de prueba por Gmail.",502);
+    if (!response.ok) { const detail=await response.json().catch(()=>({})); console.error("[gmail] send failed",response.status,String(detail.error?.status||"unknown").replace(/[^a-z_]/gi,"").slice(0,60)); fail("No se pudo enviar el correo por Gmail.",502); }
+    console.info("[gmail] message accepted");
     return;
   }
   const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+process.env.RESEND_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({from:process.env.SECURITY_MAIL_FROM,to:[target],subject,text:body}),signal:AbortSignal.timeout(10000)});
@@ -284,6 +285,7 @@ async function sendSecurityTest(target, code, recovery = false) {
 }
 
 app.post("/api/password/forgot",authLimit,wrap(async(req,res)=>{
+  console.info("[recovery] request",portalRole(req),"gmail configured:",gmailReady());
   if(!mailReady()) fail("Correo no configurado.",503);
   if(!emailOK(req.body?.email)) fail("Correo inválido.");
   const email=req.body.email.trim().toLowerCase(), role=portalRole(req);
@@ -294,8 +296,9 @@ app.post("/api/password/forgot",authLimit,wrap(async(req,res)=>{
   if(u){
     const code=String(randomInt(100000,1000000));
     const q=await pool.query("INSERT INTO admin_email_tests(key,digest,attempts,sent_at,expires_at) VALUES($1,$2,0,NOW(),NOW()+INTERVAL '5 minutes') ON CONFLICT(key) DO UPDATE SET digest=EXCLUDED.digest,attempts=0,sent_at=NOW(),expires_at=EXCLUDED.expires_at WHERE admin_email_tests.sent_at<NOW()-INTERVAL '60 seconds' RETURNING key",[key,codeDigest(key+":"+u.id,code)]);
-    if(q.rowCount) await sendSecurityTest(u.email,code,true);
+    if(q.rowCount) { try { await sendSecurityTest(u.email,code,true); } catch(e) { await pool.query("DELETE FROM admin_email_tests WHERE key=$1 AND digest=$2",[key,codeDigest(key+":"+u.id,code)]); throw e; } } else console.info("[recovery] resend cooldown");
   }
+  if(!u) console.info("[recovery] no matching account");
   res.json({message:"Si el correo está registrado, recibirás un código de recuperación."});
 }));
 app.post("/api/password/reset",authLimit,wrap(async(req,res)=>{
