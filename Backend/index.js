@@ -261,6 +261,32 @@ app.post(
 const gmailReady = () => Boolean(process.env.GMAIL_USER && process.env.GMAIL_CLIENT_ID && process.env.GMAIL_CLIENT_SECRET && process.env.GMAIL_REFRESH_TOKEN);
 const mailReady = () => gmailReady() || Boolean(process.env.RESEND_API_KEY && process.env.SECURITY_MAIL_FROM && process.env.SECURITY_CODE_SECRET?.length >= 32);
 const codeDigest = (key,code) => createHmac("sha256",process.env.SECURITY_CODE_SECRET?.length >= 32 ? process.env.SECURITY_CODE_SECRET : createHmac("sha256",process.env.GMAIL_CLIENT_SECRET).update("nenufares:email-test:"+process.env.GMAIL_REFRESH_TOKEN).digest()).update(key+":"+code).digest("hex");
+async function gmailAccessToken() {
+  const client_id = process.env.GMAIL_CLIENT_ID.trim();
+  const client_secret = process.env.GMAIL_CLIENT_SECRET.trim();
+  const refresh_token = process.env.GMAIL_REFRESH_TOKEN.trim();
+  const response = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    body: new URLSearchParams({client_id, client_secret, refresh_token, grant_type: "refresh_token"}),
+    signal: AbortSignal.timeout(10000)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data?.access_token) {
+    const known = ["invalid_client", "invalid_grant", "unauthorized_client", "invalid_request", "invalid_scope", "access_denied", "temporarily_unavailable"];
+    const reason = known.includes(data?.error) ? data.error : "unknown";
+    console.error("[gmail] OAuth failed", response.status, reason);
+    if (!client_id.endsWith(".apps.googleusercontent.com")) console.warn("[gmail] Check client ID format");
+    if (!refresh_token.startsWith("1/")) console.warn("[gmail] Check refresh token format");
+    if (!client_secret.startsWith("GOCSPX-")) console.warn("[gmail] Check client secret format");
+    fail("No se pudo autorizar Gmail.", 502);
+  }
+  if (typeof data.scope === "string" && !data.scope.split(/\s+/).some(scope =>
+    ["https://www.googleapis.com/auth/gmail.send", "https://www.googleapis.com/auth/gmail.compose",
+     "https://www.googleapis.com/auth/gmail.modify", "https://mail.google.com/"].includes(scope)
+  )) console.warn("[gmail] Missing Gmail send permission");
+  return data.access_token;
+}
+
 async function sendSecurityTest(target, code, recovery = false) {
   const subject = recovery ? "Nenúfares | Recuperación de contraseña" : "Nenúfares | Código de prueba";
   const body = recovery ? "Tu código de recuperación es "+code+". Caduca en 5 minutos. Si no lo solicitaste, ignora este correo." : "Tu código de prueba es "+code+". Caduca en 5 minutos. No modifica tus credenciales.";
@@ -268,12 +294,7 @@ async function sendSecurityTest(target, code, recovery = false) {
     const sender = process.env.GMAIL_USER.trim();
     const safeAddress = value => emailOK(value) && !/[\r\n<>(),;:"\\]/.test(value);
     if (!safeAddress(sender) || !safeAddress(target)) fail("Dirección de correo inválida.",400);
-    const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
-      method:"POST", body:new URLSearchParams({client_id:process.env.GMAIL_CLIENT_ID,client_secret:process.env.GMAIL_CLIENT_SECRET,refresh_token:process.env.GMAIL_REFRESH_TOKEN,grant_type:"refresh_token"}), signal:AbortSignal.timeout(10000)
-    });
-    if (!tokenResponse.ok) { const detail=await tokenResponse.json().catch(()=>({})); console.error("[gmail] OAuth failed",tokenResponse.status,String(detail.error||"unknown").replace(/[^a-z_]/gi,"").slice(0,60)); fail("No se pudo autorizar Gmail.",502); }
-    const {access_token} = await tokenResponse.json();
-    if (!access_token) fail("No se pudo autorizar Gmail.",502);
+    const access_token = await gmailAccessToken();
     const raw = Buffer.from(["From: "+sender,"To: "+target,"Subject: =?UTF-8?B?"+Buffer.from(subject).toString("base64")+"?=","MIME-Version: 1.0","Content-Type: text/plain; charset=UTF-8","Content-Transfer-Encoding: base64","",Buffer.from(body).toString("base64")].join("\r\n")).toString("base64url");
     const response = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send",{method:"POST",headers:{Authorization:"Bearer "+access_token,"Content-Type":"application/json"},body:JSON.stringify({raw}),signal:AbortSignal.timeout(10000)});
     if (!response.ok) { const detail=await response.json().catch(()=>({})); console.error("[gmail] send failed",response.status,String(detail.error?.status||"unknown").replace(/[^a-z_]/gi,"").slice(0,60)); fail("No se pudo enviar el correo por Gmail.",502); }
@@ -1053,6 +1074,12 @@ export async function initialize() {
 if (process.env.NODE_ENV !== "test") {
   initialize()
     .then(() => {
+      if (gmailReady()) {
+        void gmailAccessToken().then(
+          () => console.info("[gmail] OAuth token obtained"),
+          error => { if (error?.status !== 502) console.error("[gmail] OAuth check unavailable"); }
+        );
+      }
       const port = Number(process.env.PORT) || 4000;
       app.listen(port, process.env.RENDER ? "0.0.0.0" : "127.0.0.1", () =>
         console.log(
