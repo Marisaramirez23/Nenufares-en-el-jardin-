@@ -1114,24 +1114,7 @@ export async function initialize() {
     await db.query(
       await readFile(new URL("./catalog-images.sql", import.meta.url), "utf8"),
     );
-    // One-time owner-approved role change. Never create accounts or log email addresses.
-    const roleMarker = "owner-role-20261214";
-    let promoted = false;
-    if ((await db.query("SELECT current_database() AS name")).rows[0].name === "nenufares_db_v2" &&
-        !(await db.query("SELECT id FROM app_migrations WHERE id=$1", [roleMarker])).rowCount) {
-      const target = (await db.query("SELECT id FROM usuarios WHERE rol='client' AND encode(sha256(convert_to(lower(email),'UTF8')),'hex')=$1 AND NOT EXISTS (SELECT 1 FROM usuarios WHERE rol='admin') FOR UPDATE",
-        ["d1fd2f6ef2a68a349d1843df173e720ee2cdd1997fd02b2706b5617c787a147f"])).rows;
-      if (target.length === 1) {
-        const id = target[0].id;
-        const changed = await db.query("UPDATE usuarios SET rol='admin' WHERE id=$1 AND rol='client' RETURNING rol", [id]);
-        if (changed.rowCount !== 1 || changed.rows[0].rol !== "admin") throw new Error("Role update failed");
-        await db.query("DELETE FROM sesiones WHERE usuario_id=$1", [id]);
-        await db.query("INSERT INTO app_migrations(id) VALUES($1)", [roleMarker]);
-        promoted = true;
-      }
-    }
     await db.query("COMMIT");
-    console.info("[owner-role-20261214]", promoted ? "committed" : "skipped");
   } catch (e) {
     await db.query("ROLLBACK");
     throw e;
