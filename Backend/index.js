@@ -287,21 +287,63 @@ async function gmailAccessToken() {
   return data.access_token;
 }
 
+function recoveryHtml(code) {
+  if (!/^\d{6}$/.test(String(code))) throw new Error("Código inválido");
+  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;background:#eef3ee;font-family:Arial,sans-serif;color:#193e35">
+<div style="display:none;max-height:0;overflow:hidden">Usa tu código para elegir una nueva contraseña. Tienes cinco minutos.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:500px;background:#fffefa;border-radius:20px;overflow:hidden">
+<tr><td align="center" bgcolor="#103f37" style="padding:24px;color:#fffefa;border-radius:20px 20px 0 0">
+<div style="font-size:28px">🪷</div><div style="font:28px Georgia,serif;margin-top:6px">Nenúfares</div>
+<div style="font-size:10px;letter-spacing:4px;color:#cde6d4;margin-top:5px">EN EL JARDÍN</div></td></tr>
+<tr><td align="center" style="padding:28px 22px">
+<h1 style="font:normal 26px/1.25 Georgia,serif;margin:0 0 12px">Recupera tu contraseña</h1>
+<p style="font-size:16px;line-height:1.5;margin:0 0 20px">Copia este código y vuelve a la pestaña de Nenúfares para crear tu nueva contraseña.</p>
+<div style="background:#e5f2e9;border:1px solid #c6e1d1;border-radius:14px;padding:18px 4px;color:#103f37">
+<div style="font-size:11px;letter-spacing:2px;font-weight:bold">TU CÓDIGO</div>
+<div dir="ltr" style="font:bold 32px/1.6 monospace;letter-spacing:4px">${code}</div>
+<div style="font-size:14px">Válido durante <b>5 minutos</b></div></div>
+<p style="font-size:14px;line-height:1.6;margin:20px 0 0;color:#48665c"><b>No compartas este código con nadie.</b><br>Si no solicitaste el cambio, ignora este correo. Tu contraseña seguirá igual.</p>
+</td></tr></table></td></tr></table></body></html>`;
+}
+
+function gmailMessage(sender, target, subject, body, html) {
+  const encode = value => Buffer.from(value).toString("base64");
+  const boundary = "nenufares_" + randomBytes(16).toString("hex");
+  const part = (type, value) => [
+    "Content-Type: text/" + type + "; charset=UTF-8",
+    "Content-Transfer-Encoding: base64", "",
+    encode(value).match(/.{1,76}/g).join("\r\n")
+  ];
+  const lines = [
+    "From: =?UTF-8?B?" + encode("Nenúfares en el Jardín") + "?= <" + sender + ">",
+    "To: " + target, "Subject: =?UTF-8?B?" + encode(subject) + "?=",
+    "MIME-Version: 1.0", "Content-Language: es"
+  ];
+  if (html) {
+    lines.push('Content-Type: multipart/alternative; boundary="' + boundary + '"', "",
+      "--" + boundary, ...part("plain", body), "--" + boundary, ...part("html", html), "--" + boundary + "--", "");
+  } else lines.push(...part("plain", body));
+  return Buffer.from(lines.join("\r\n")).toString("base64url");
+}
+
 async function sendSecurityTest(target, code, recovery = false) {
   const subject = recovery ? "Nenúfares | Recuperación de contraseña" : "Nenúfares | Código de prueba";
   const body = recovery ? "Tu código de recuperación es "+code+". Caduca en 5 minutos. Si no lo solicitaste, ignora este correo." : "Tu código de prueba es "+code+". Caduca en 5 minutos. No modifica tus credenciales.";
+  const html = recovery ? recoveryHtml(code) : undefined;
   if (gmailReady()) {
     const sender = process.env.GMAIL_USER.trim();
     const safeAddress = value => emailOK(value) && !/[\r\n<>(),;:"\\]/.test(value);
     if (!safeAddress(sender) || !safeAddress(target)) fail("Dirección de correo inválida.",400);
     const access_token = await gmailAccessToken();
-    const raw = Buffer.from(["From: "+sender,"To: "+target,"Subject: =?UTF-8?B?"+Buffer.from(subject).toString("base64")+"?=","MIME-Version: 1.0","Content-Type: text/plain; charset=UTF-8","Content-Transfer-Encoding: base64","",Buffer.from(body).toString("base64")].join("\r\n")).toString("base64url");
+    const raw = gmailMessage(sender, target, subject, body, html);
     const response = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send",{method:"POST",headers:{Authorization:"Bearer "+access_token,"Content-Type":"application/json"},body:JSON.stringify({raw}),signal:AbortSignal.timeout(10000)});
     if (!response.ok) { const detail=await response.json().catch(()=>({})); console.error("[gmail] send failed",response.status,String(detail.error?.status||"unknown").replace(/[^a-z_]/gi,"").slice(0,60)); fail("No se pudo enviar el correo por Gmail.",502); }
     console.info("[gmail] message accepted");
     return;
   }
-  const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+process.env.RESEND_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({from:process.env.SECURITY_MAIL_FROM,to:[target],subject,text:body}),signal:AbortSignal.timeout(10000)});
+  const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+process.env.RESEND_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({from:process.env.SECURITY_MAIL_FROM,to:[target],subject,text:body,html}),signal:AbortSignal.timeout(10000)});
   if(!response.ok) fail("No se pudo enviar el correo de prueba.",502);
 }
 

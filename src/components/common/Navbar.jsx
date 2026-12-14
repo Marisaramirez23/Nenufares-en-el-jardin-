@@ -1,3 +1,4 @@
+import { pendingRecovery } from './recovery';
 import { useModuleText } from "../../commerce/useModuleText";
 import { useState, useEffect, useRef } from 'react';
 import { ShoppingBag, User, Menu, X } from 'lucide-react';
@@ -14,7 +15,7 @@ const Navbar = ({ onOpenCart, cartCount, userSession, onSessionChange, onLogout,
   const cartButton = useRef(null);
   useEffect(() => dragCart(cartButton.current, 'nenufares-cart-position'), []);
   const [menuOpen,setMenuOpen]=useState(false);
-  const [isAuthOpen, setIsAuthOpen] = useState(false);
+  const [isAuthOpen, setIsAuthOpen] = useState(() => !userSession && !!pendingRecovery(false));
   const [isProfileOpen, setIsProfileOpen] = useState(false);
 
   useEffect(()=>{const open=()=>setIsAuthOpen(true);window.addEventListener('nenufares:auth-required',open);return()=>window.removeEventListener('nenufares:auth-required',open);},[]);

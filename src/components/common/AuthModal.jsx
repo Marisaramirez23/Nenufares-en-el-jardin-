@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { pendingRecovery, rememberRecovery, forgetRecovery } from './recovery';
+import { useRef, useState } from 'react';
 import { api } from '../../api';
 import { X, ArrowLeft, Mail, Lock, User } from 'lucide-react';
 import './AuthModal.css';
@@ -6,12 +7,14 @@ import {PolicyLink} from '../../commerce/Policies';
 import {POLICY_VERSION} from '../../../shared/commerce';
 
 const AuthModal = ({ isOpen, onClose, onLoginSuccess, adminOnly = false }) => {
-  const [authMode, setAuthMode] = useState('login'); 
+  const [initial] = useState(() => isOpen ? pendingRecovery(adminOnly) : null);
+  const request = useRef(0);
+  const [authMode, setAuthMode] = useState(initial ? 'reset' : 'login'); 
 
   const [formData, setFormData] = useState({
     nombre: '',
     apellido: '',
-    email: '',
+    email: initial?.email || '',
     password: ''
   });
 
@@ -20,7 +23,18 @@ const AuthModal = ({ isOpen, onClose, onLoginSuccess, adminOnly = false }) => {
   const [confirmPassword,setConfirmPassword]=useState('');
   const [acceptedTerms,setAcceptedTerms]=useState(false);
   const [message, setMessage] = useState('');
-  const changeMode = (mode) => { setMessage(''); setAuthMode(mode); };
+  const changeMode = mode => {
+    request.current++;
+    forgetRecovery(adminOnly);
+    setCode(''); setNewPassword(''); setConfirmPassword('');
+    setMessage(''); setAuthMode(mode);
+  };
+  const close = () => {
+    if (adminOnly) return;
+    changeMode('login');
+    setFormData(prev => ({...prev, password: ''}));
+    onClose();
+  };
 
   if (!isOpen) return null;
 
@@ -33,8 +47,25 @@ const AuthModal = ({ isOpen, onClose, onLoginSuccess, adminOnly = false }) => {
     if (e.currentTarget.dataset.busy) return;
     const form=e.currentTarget;form.dataset.busy='yes';setMessage('Conectando…');
     try {
-      if(authMode === 'forgot') {const result=await api('/password/forgot',{method:'POST',body:{email:formData.email}});setCode('');setNewPassword('');setConfirmPassword('');setAuthMode('reset');setMessage(result.message);return;}
-      if(authMode === 'reset') {if(newPassword!==confirmPassword) throw new Error('Las contraseñas no coinciden.');const result=await api('/password/reset',{method:'POST',body:{email:formData.email,code,password:newPassword}});setCode('');setNewPassword('');setConfirmPassword('');setFormData({...formData,password:''});setAuthMode('login');setMessage(result.message);return;}
+      if (authMode === 'forgot') {
+        const id = ++request.current;
+        const email = formData.email.trim();
+        rememberRecovery(adminOnly, email);
+        try {
+          const result = await api('/password/forgot', {method:'POST', body:{email}});
+          if (request.current !== id) return;
+          rememberRecovery(adminOnly, email);
+          setFormData(prev => ({...prev, email, password: ''}));
+          setAuthMode('reset');
+          setMessage(result.message);
+        } catch (error) {
+          if (request.current !== id) return;
+          forgetRecovery(adminOnly);
+          throw error;
+        }
+        return;
+      }
+      if(authMode === 'reset') {if(newPassword!==confirmPassword) throw new Error('Las contraseñas no coinciden.');const result=await api('/password/reset',{method:'POST',body:{email:formData.email,code,password:newPassword}});forgetRecovery(adminOnly);setCode('');setNewPassword('');setConfirmPassword('');setFormData({...formData,password:''});setAuthMode('login');setMessage(result.message);return;}
       if(authMode === 'register') {
         const result=await api('/register',{method:'POST',body:{...formData,acceptedTerms,policyVersion:POLICY_VERSION}});
         setMessage(result.message);setAuthMode('login');setFormData({...formData,password:''});
@@ -46,9 +77,9 @@ const AuthModal = ({ isOpen, onClose, onLoginSuccess, adminOnly = false }) => {
   };
 
   return (
-    <div className="auth-overlay" onClick={onClose}>
+    <div className={'auth-overlay' + (authMode === 'reset' ? ' recovery-overlay' : '')} onClick={authMode === 'reset' ? undefined : close}>
       <div className="auth-modal-content" onClick={(e) => e.stopPropagation()}>
-        {!adminOnly && <button className="auth-close-btn" onClick={onClose}>
+        {!adminOnly && <button className="auth-close-btn" onClick={close}>
           <X size={20} />
         </button>}
 
@@ -104,7 +135,7 @@ const AuthModal = ({ isOpen, onClose, onLoginSuccess, adminOnly = false }) => {
               ¿No tienes una cuenta? <span onClick={() => changeMode('register')}>Regístrate aquí</span>
             </div>}
 
-            {!adminOnly && <button className="back-to-store-btn" onClick={onClose}>
+            {!adminOnly && <button className="back-to-store-btn" onClick={close}>
               <ArrowLeft size={16} /> Volver a la tienda
             </button>}
           </div>
@@ -188,7 +219,7 @@ const AuthModal = ({ isOpen, onClose, onLoginSuccess, adminOnly = false }) => {
               ¿Ya tienes una cuenta? <span onClick={() => changeMode('login')}>Inicia sesión</span>
             </div>
 
-            <button className="back-to-store-btn" onClick={onClose}>
+            <button className="back-to-store-btn" onClick={close}>
               <ArrowLeft size={16} /> Volver a la tienda
             </button>
           </div>
@@ -197,10 +228,10 @@ const AuthModal = ({ isOpen, onClose, onLoginSuccess, adminOnly = false }) => {
         {authMode === 'reset' && (
           <div className="auth-form-container">
             <h2>Nueva contraseña</h2>
-            <p className="auth-subtitle">Introduce el código enviado a {formData.email}. Caduca en cinco minutos.</p>
+            <p className="auth-subtitle">Revisa el correo de <strong>{formData.email}</strong>. El código dura 5 minutos. Puedes abrir Gmail y volver a esta pestaña.</p>
             {message && <div className="auth-success-msg">{message}</div>}
             <form onSubmit={handleAuthSubmit}>
-              <div className="auth-field"><label>CÓDIGO DE VERIFICACIÓN</label><input value={code} onChange={e=>setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required /></div>
+              <div className="auth-field"><label htmlFor="reset-code">CÓDIGO DE VERIFICACIÓN</label><input id="reset-code" placeholder="000000" value={code} onChange={e=>setCode(e.target.value.replace(/\D/g, "").slice(0,6))} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required /></div>
               <div className="auth-field"><label>NUEVA CONTRASEÑA</label><input type="password" autoComplete="new-password" minLength={adminOnly?12:8} value={newPassword} onChange={e=>setNewPassword(e.target.value)} required /></div>
               <div className="auth-field"><label>CONFIRMAR CONTRASEÑA</label><input type="password" autoComplete="new-password" value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} required /></div>
               <button type="submit" className="auth-submit-btn">Cambiar contraseña</button>

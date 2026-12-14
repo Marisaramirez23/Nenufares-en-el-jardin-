@@ -181,3 +181,11 @@
   background-color: #f0efeb;
   color: #1a3c35;
 }
+.auth-overlay.recovery-overlay { height: 100dvh; box-sizing: border-box; padding: 12px; }
+.recovery-overlay .auth-modal-content { max-height: 100%; overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box; border-radius: 18px; }
+.recovery-overlay .auth-subtitle { overflow-wrap: anywhere; }
+.recovery-overlay .auth-field input { width: 100%; box-sizing: border-box; padding: 12px; border: 1px solid #b8cec4; border-radius: 10px; font-size: 16px; color: #163d33; background: white; }
+.recovery-overlay #reset-code { font: 600 25px/1.2 monospace; text-align: center; letter-spacing: .22em; background: #edf6f0; }
+@media (max-width: 520px) {
+  .recovery-overlay .auth-modal-content { padding: 32px 20px 20px; }
+}
