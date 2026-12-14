@@ -336,11 +336,11 @@ function gmailMessage(sender, target, subject, body, html) {
   return Buffer.from(lines.join("\r\n")).toString("base64url");
 }
 
-async function sendSecurityTest(target, code, recovery = false, role = "client") {
+async function sendSecurityTest(target, code, recovery = false, role = "client", change = false) {
   const link = recovery ? recoveryLink(role) : undefined;
-  const subject = recovery ? "Nenúfares | Recuperación de contraseña" : "Nenúfares | Código de prueba";
-  const body = recovery ? "Tu código de recuperación es "+code+". Caduca en 5 minutos.\n\nIngresar mi código: "+link+"\n\nSi no lo solicitaste, ignora este correo." : "Tu código de prueba es "+code+". Caduca en 5 minutos. No modifica tus credenciales.";
-  const html = recovery ? recoveryHtml(code, link) : undefined;
+  const subject = change ? "Nenúfares | Confirma tu nuevo correo" : recovery ? "Nenúfares | Recuperación de contraseña" : "Nenúfares | Código de prueba";
+  const body = change ? "Tu código para cambiar el correo de administración es "+code+". Vence en 5 minutos. Si no lo solicitaste, ignora este mensaje." : recovery ? "Tu código de recuperación es "+code+". Caduca en 5 minutos.\n\nIngresar mi código: "+link+"\n\nSi no lo solicitaste, ignora este correo." : "Tu código de prueba es "+code+". Caduca en 5 minutos. No modifica tus credenciales.";
+  const html = change ? `<div style="max-width:480px;margin:auto;text-align:center;font-family:Arial,sans-serif;color:#12473c;background:#f5faf6;padding:24px"><h2>🪷 Nenúfares en el Jardín</h2><h1>Confirma tu nuevo correo</h1><p>En Seguridad de la cuenta, escribe este código para cambiar el correo de administración.</p><div style="background:#104136;color:white;padding:20px;font-size:32px;letter-spacing:6px;border-radius:12px">${code}</div><p>Válido durante 5 minutos. No compartas el código.</p><p>Si no solicitaste el cambio, ignora este mensaje.</p></div>` : recovery ? recoveryHtml(code, link) : undefined;
   if (gmailReady()) {
     const sender = process.env.GMAIL_USER.trim();
     const safeAddress = value => emailOK(value) && !/[\r\n<>(),;:"\\]/.test(value);
@@ -353,7 +353,7 @@ async function sendSecurityTest(target, code, recovery = false, role = "client")
     return;
   }
   const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+process.env.RESEND_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({from:process.env.SECURITY_MAIL_FROM,to:[target],subject,text:body,html}),signal:AbortSignal.timeout(10000)});
-  if(!response.ok) fail("No se pudo enviar el correo de prueba.",502);
+  if(!response.ok) fail("No se pudo enviar el código.",502);
 }
 
 app.post("/api/password/forgot",authLimit,wrap(async(req,res)=>{
@@ -397,26 +397,39 @@ app.post("/api/password/reset",authLimit,wrap(async(req,res)=>{
   cookie(req,res,"",0);
   res.json({message:"Contraseña actualizada correctamente."});
 }));
-app.get("/api/admin/account/email-status",admin,(req,res)=>res.json({configured:mailReady(),required:false}));
-app.post("/api/admin/account/email-test",admin,authLimit,wrap(async(req,res)=>{
+app.get("/api/admin/account/email-status",admin,(req,res)=>res.json({configured:mailReady(),required:true}));
+app.post(["/api/admin/account/email-test", "/api/admin/account/email-change"],admin,authLimit,wrap(async(req,res)=>{
   if(!mailReady()) fail("El servicio de correo todavía no está configurado.",503);
   const {currentPassword,email}=req.body||{};
   if(typeof currentPassword!=="string" || Buffer.byteLength(currentPassword)>72 || !emailOK(email)) fail("Datos inválidos.");
   const u=(await pool.query("SELECT email,password_hash FROM usuarios WHERE id=$1 AND rol='admin'",[req.user.id])).rows[0];
   if(!u || !(await bcrypt.compare(currentPassword,u.password_hash))) fail("Contraseña actual incorrecta.",401);
-  const target=email.trim().toLowerCase(), key=hash("mail-test:"+req.user.id), code=String(randomInt(100000,1000000));
+  const change = req.path.endsWith("/email-change");
+  const target = email.trim().toLowerCase();
+  if (change === (target === u.email.toLowerCase()))
+    fail(change ? "Escribe un correo distinto del actual." : "Solo puedes probar tu correo actual.");
+  const key = hash((change ? "mail-change:" : "mail-test:") + req.user.id);
+  const code = String(randomInt(100000,1000000));
+  const digest = codeDigest(change ? key + ":" + req.sessionHash + ":" + target : key, code);
   const db=await pool.connect();
   try{
     await db.query("BEGIN");
     await db.query("SELECT id FROM usuarios WHERE id=$1 FOR UPDATE",[req.user.id]);
-    const budget=await db.query(`INSERT INTO login_failures(key,attempts,until_at) VALUES($1,1,NOW()+INTERVAL '1 hour') ON CONFLICT(key) DO UPDATE SET attempts=CASE WHEN login_failures.until_at<=NOW() THEN 1 ELSE login_failures.attempts+1 END,until_at=CASE WHEN login_failures.until_at<=NOW() THEN NOW()+INTERVAL '1 hour' ELSE login_failures.until_at END WHERE login_failures.until_at<=NOW() OR login_failures.attempts<3 RETURNING attempts`,[hash("mail-budget:"+req.user.id)]);
+    if (change && (await db.query("SELECT 1 FROM usuarios WHERE lower(email)=$1",[target])).rowCount)
+      fail("Ese correo ya está registrado.",409);
+    const budget=await db.query(`INSERT INTO login_failures(key,attempts,until_at) VALUES($1,1,NOW()+INTERVAL '1 hour') ON CONFLICT(key) DO UPDATE SET attempts=CASE WHEN login_failures.until_at<=NOW() THEN 1 ELSE login_failures.attempts+1 END,until_at=CASE WHEN login_failures.until_at<=NOW() THEN NOW()+INTERVAL '1 hour' ELSE login_failures.until_at END WHERE login_failures.until_at<=NOW() OR login_failures.attempts<3 RETURNING attempts`,[hash((change ? "mail-change-budget:" : "mail-budget:")+req.user.id)]);
     if(!budget.rowCount) fail("Máximo de tres envíos por hora.",429);
     const old=(await db.query("SELECT sent_at FROM admin_email_tests WHERE key=$1",[key])).rows[0];
     if(old && Date.now()-new Date(old.sent_at).getTime()<60000) fail("Espera 60 segundos antes de reenviar.",429);
-    await db.query(`INSERT INTO admin_email_tests(key,digest,attempts,sent_at,expires_at) VALUES($1,$2,0,NOW(),NOW()+INTERVAL '5 minutes') ON CONFLICT(key) DO UPDATE SET digest=EXCLUDED.digest,attempts=0,sent_at=NOW(),expires_at=EXCLUDED.expires_at`,[key,codeDigest(key,code)]);
+    await db.query(`INSERT INTO admin_email_tests(key,digest,attempts,sent_at,expires_at) VALUES($1,$2,0,NOW(),NOW()+INTERVAL '5 minutes') ON CONFLICT(key) DO UPDATE SET digest=EXCLUDED.digest,attempts=0,sent_at=NOW(),expires_at=EXCLUDED.expires_at`,[key,digest]);
     await db.query("COMMIT");
   }catch(e){await db.query("ROLLBACK");throw e;}finally{db.release();}
-  await sendSecurityTest(target, code);
+  try {
+    await sendSecurityTest(target, code, false, "admin", change);
+  } catch (error) {
+    await pool.query("DELETE FROM admin_email_tests WHERE key=$1 AND digest=$2",[key,digest]);
+    throw error;
+  }
   res.json({success:true});
 }));
 app.post("/api/admin/account/email-test/verify",admin,authLimit,wrap(async(req,res)=>{
@@ -444,6 +457,24 @@ app.put("/api/admin/account", admin, authLimit, wrap(async (req,res) => {
     if (!u || !(await bcrypt.compare(currentPassword,u.password_hash))) fail("Contraseña actual incorrecta.",401);
     const normalized=email.trim().toLowerCase();
     if (normalized===u.email.toLowerCase() && !newPassword) fail("No hay cambios.",400);
+    if (normalized !== u.email.toLowerCase()) {
+      const code = req.body.code;
+      if (!mailReady()) fail("Servicio de correo no disponible.",503);
+      if (typeof code !== "string" || !/^\d{6}$/.test(code))
+        fail("Introduce el código de seis dígitos enviado al nuevo correo.");
+      const key = hash("mail-change:" + req.user.id);
+      const digest = codeDigest(key + ":" + req.sessionHash + ":" + normalized, code);
+      const attempt = await db.query(
+        "UPDATE admin_email_tests SET attempts=attempts+1 WHERE key=$1 AND expires_at>clock_timestamp() AND attempts<3 RETURNING digest=$2 AS valid",
+        [key,digest]
+      );
+      if (!attempt.rows[0]?.valid) {
+        // Preserve the attempt counter without changing the account.
+        await db.query("COMMIT");
+        return res.status(400).json({message:"Código incorrecto, vencido o sin intentos disponibles. Revisa el correo o solicita otro código."});
+      }
+      await db.query("DELETE FROM admin_email_tests WHERE key=$1",[key]);
+    }
     const passwordHash=newPassword ? await bcrypt.hash(newPassword,12) : u.password_hash;
     await db.query("UPDATE usuarios SET email=$1,password_hash=$2 WHERE id=$3",[normalized,passwordHash,req.user.id]);
     await db.query("DELETE FROM sesiones WHERE usuario_id=$1",[req.user.id]);
