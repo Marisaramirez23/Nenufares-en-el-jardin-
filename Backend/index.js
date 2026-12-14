@@ -258,8 +258,30 @@ app.post(
   }),
 );
 // Optional email delivery pilot; never changes credentials or login requirements.
-const mailReady = () => Boolean(process.env.RESEND_API_KEY && process.env.SECURITY_MAIL_FROM && process.env.SECURITY_CODE_SECRET?.length >= 32);
-const codeDigest = (key,code) => createHmac("sha256",process.env.SECURITY_CODE_SECRET).update(key+":"+code).digest("hex");
+const gmailReady = () => Boolean(process.env.GMAIL_USER && process.env.GMAIL_CLIENT_ID && process.env.GMAIL_CLIENT_SECRET && process.env.GMAIL_REFRESH_TOKEN);
+const mailReady = () => gmailReady() || Boolean(process.env.RESEND_API_KEY && process.env.SECURITY_MAIL_FROM && process.env.SECURITY_CODE_SECRET?.length >= 32);
+const codeDigest = (key,code) => createHmac("sha256",process.env.SECURITY_CODE_SECRET?.length >= 32 ? process.env.SECURITY_CODE_SECRET : createHmac("sha256",process.env.GMAIL_CLIENT_SECRET).update("nenufares:email-test:"+process.env.GMAIL_REFRESH_TOKEN).digest()).update(key+":"+code).digest("hex");
+async function sendSecurityTest(target, code) {
+  const subject = "Nenúfares | Código de prueba";
+  const body = "Tu código de prueba es "+code+". Caduca en 5 minutos. No modifica tus credenciales.";
+  if (gmailReady()) {
+    const sender = process.env.GMAIL_USER.trim();
+    const safeAddress = value => emailOK(value) && !/[\r\n<>(),;:"\\]/.test(value);
+    if (!safeAddress(sender) || !safeAddress(target)) fail("Dirección de correo inválida.",400);
+    const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+      method:"POST", body:new URLSearchParams({client_id:process.env.GMAIL_CLIENT_ID,client_secret:process.env.GMAIL_CLIENT_SECRET,refresh_token:process.env.GMAIL_REFRESH_TOKEN,grant_type:"refresh_token"}), signal:AbortSignal.timeout(10000)
+    });
+    if (!tokenResponse.ok) fail("No se pudo autorizar Gmail.",502);
+    const {access_token} = await tokenResponse.json();
+    if (!access_token) fail("No se pudo autorizar Gmail.",502);
+    const raw = Buffer.from(["From: "+sender,"To: "+target,"Subject: =?UTF-8?B?"+Buffer.from(subject).toString("base64")+"?=","MIME-Version: 1.0","Content-Type: text/plain; charset=UTF-8","Content-Transfer-Encoding: base64","",Buffer.from(body).toString("base64")].join("\r\n")).toString("base64url");
+    const response = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send",{method:"POST",headers:{Authorization:"Bearer "+access_token,"Content-Type":"application/json"},body:JSON.stringify({raw}),signal:AbortSignal.timeout(10000)});
+    if (!response.ok) fail("No se pudo enviar el correo de prueba por Gmail.",502);
+    return;
+  }
+  const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+process.env.RESEND_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({from:process.env.SECURITY_MAIL_FROM,to:[target],subject,text:body}),signal:AbortSignal.timeout(10000)});
+  if(!response.ok) fail("No se pudo enviar el correo de prueba.",502);
+}
 app.get("/api/admin/account/email-status",admin,(req,res)=>res.json({configured:mailReady(),required:false}));
 app.post("/api/admin/account/email-test",admin,authLimit,wrap(async(req,res)=>{
   if(!mailReady()) fail("El servicio de correo todavía no está configurado.",503);
@@ -279,8 +301,7 @@ app.post("/api/admin/account/email-test",admin,authLimit,wrap(async(req,res)=>{
     await db.query(`INSERT INTO admin_email_tests(key,digest,attempts,sent_at,expires_at) VALUES($1,$2,0,NOW(),NOW()+INTERVAL '5 minutes') ON CONFLICT(key) DO UPDATE SET digest=EXCLUDED.digest,attempts=0,sent_at=NOW(),expires_at=EXCLUDED.expires_at`,[key,codeDigest(key,code)]);
     await db.query("COMMIT");
   }catch(e){await db.query("ROLLBACK");throw e;}finally{db.release();}
-  const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+process.env.RESEND_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({from:process.env.SECURITY_MAIL_FROM,to:[target],subject:"Nenúfares | Código de prueba",text:"Tu código de prueba es "+code+". Caduca en 5 minutos. No modifica tus credenciales."}),signal:AbortSignal.timeout(10000)});
-  if(!response.ok) fail("No se pudo enviar el correo de prueba.",502);
+  await sendSecurityTest(target, code);
   res.json({success:true});
 }));
 app.post("/api/admin/account/email-test/verify",admin,authLimit,wrap(async(req,res)=>{
