@@ -287,7 +287,14 @@ async function gmailAccessToken() {
   return data.access_token;
 }
 
-function recoveryHtml(code) {
+function recoveryLink(role) {
+  const base = process.env.RENDER_EXTERNAL_URL || origin;
+  const url = new URL(role === "admin" ? "/gestion-privada" : "/", base);
+  url.searchParams.set("recuperar", "1");
+  return url.href;
+}
+
+function recoveryHtml(code, link) {
   if (!/^\d{6}$/.test(String(code))) throw new Error("Código inválido");
   return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="margin:0;background:#eef3ee;font-family:Arial,sans-serif;color:#193e35">
@@ -299,11 +306,12 @@ function recoveryHtml(code) {
 <div style="font-size:10px;letter-spacing:4px;color:#cde6d4;margin-top:5px">EN EL JARDÍN</div></td></tr>
 <tr><td align="center" style="padding:28px 22px">
 <h1 style="font:normal 26px/1.25 Georgia,serif;margin:0 0 12px">Recupera tu contraseña</h1>
-<p style="font-size:16px;line-height:1.5;margin:0 0 20px">Copia este código y vuelve a la pestaña de Nenúfares para crear tu nueva contraseña.</p>
+<p style="font-size:16px;line-height:1.5;margin:0 0 20px">Copia el código y toca el botón para crear tu nueva contraseña. Si se cerró la página, puedes abrirla de nuevo desde aquí.</p>
 <div style="background:#e5f2e9;border:1px solid #c6e1d1;border-radius:14px;padding:18px 4px;color:#103f37">
 <div style="font-size:11px;letter-spacing:2px;font-weight:bold">TU CÓDIGO</div>
 <div dir="ltr" style="font:bold 32px/1.6 monospace;letter-spacing:4px">${code}</div>
 <div style="font-size:14px">Válido durante <b>5 minutos</b></div></div>
+<a href="${link}" target="_blank" rel="noopener noreferrer" style="display:inline-block;background:#103f37;color:#ffffff;border:1px solid #729b87;border-radius:28px;padding:15px 26px;margin-top:20px;text-decoration:none;font:bold 16px Arial,sans-serif">Ingresar mi código</a>
 <p style="font-size:14px;line-height:1.6;margin:20px 0 0;color:#48665c"><b>No compartas este código con nadie.</b><br>Si no solicitaste el cambio, ignora este correo. Tu contraseña seguirá igual.</p>
 </td></tr></table></td></tr></table></body></html>`;
 }
@@ -328,10 +336,11 @@ function gmailMessage(sender, target, subject, body, html) {
   return Buffer.from(lines.join("\r\n")).toString("base64url");
 }
 
-async function sendSecurityTest(target, code, recovery = false) {
+async function sendSecurityTest(target, code, recovery = false, role = "client") {
+  const link = recovery ? recoveryLink(role) : undefined;
   const subject = recovery ? "Nenúfares | Recuperación de contraseña" : "Nenúfares | Código de prueba";
-  const body = recovery ? "Tu código de recuperación es "+code+". Caduca en 5 minutos. Si no lo solicitaste, ignora este correo." : "Tu código de prueba es "+code+". Caduca en 5 minutos. No modifica tus credenciales.";
-  const html = recovery ? recoveryHtml(code) : undefined;
+  const body = recovery ? "Tu código de recuperación es "+code+". Caduca en 5 minutos.\n\nIngresar mi código: "+link+"\n\nSi no lo solicitaste, ignora este correo." : "Tu código de prueba es "+code+". Caduca en 5 minutos. No modifica tus credenciales.";
+  const html = recovery ? recoveryHtml(code, link) : undefined;
   if (gmailReady()) {
     const sender = process.env.GMAIL_USER.trim();
     const safeAddress = value => emailOK(value) && !/[\r\n<>(),;:"\\]/.test(value);
@@ -359,7 +368,7 @@ app.post("/api/password/forgot",authLimit,wrap(async(req,res)=>{
   if(u){
     const code=String(randomInt(100000,1000000));
     const q=await pool.query("INSERT INTO admin_email_tests(key,digest,attempts,sent_at,expires_at) VALUES($1,$2,0,NOW(),NOW()+INTERVAL '5 minutes') ON CONFLICT(key) DO UPDATE SET digest=EXCLUDED.digest,attempts=0,sent_at=NOW(),expires_at=EXCLUDED.expires_at WHERE admin_email_tests.sent_at<NOW()-INTERVAL '60 seconds' RETURNING key",[key,codeDigest(key+":"+u.id,code)]);
-    if(q.rowCount) { try { await sendSecurityTest(u.email,code,true); } catch(e) { await pool.query("DELETE FROM admin_email_tests WHERE key=$1 AND digest=$2",[key,codeDigest(key+":"+u.id,code)]); await pool.query("UPDATE login_failures SET attempts=GREATEST(0,attempts-1) WHERE key=$1",[hash("reset-budget:"+key)]); console.error("[recovery] delivery failed",e.status||500); throw e; } } else console.info("[recovery] resend cooldown");
+    if(q.rowCount) { try { await sendSecurityTest(u.email,code,true,role); } catch(e) { await pool.query("DELETE FROM admin_email_tests WHERE key=$1 AND digest=$2",[key,codeDigest(key+":"+u.id,code)]); await pool.query("UPDATE login_failures SET attempts=GREATEST(0,attempts-1) WHERE key=$1",[hash("reset-budget:"+key)]); console.error("[recovery] delivery failed",e.status||500); throw e; } } else console.info("[recovery] resend cooldown");
   }
   if(!u) console.info("[recovery] no matching account");
   res.json({message:"Si el correo está registrado, recibirás un código de recuperación."});

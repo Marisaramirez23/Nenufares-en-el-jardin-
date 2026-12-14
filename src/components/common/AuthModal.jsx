@@ -228,9 +228,13 @@ const AuthModal = ({ isOpen, onClose, onLoginSuccess, adminOnly = false }) => {
         {authMode === 'reset' && (
           <div className="auth-form-container">
             <h2>Nueva contraseña</h2>
-            <p className="auth-subtitle">Revisa el correo de <strong>{formData.email}</strong>. El código dura 5 minutos. Puedes abrir Gmail y volver a esta pestaña.</p>
+            <p className="auth-subtitle">Usa el correo donde recibiste el código de 6 dígitos. El código vence 5 minutos después del envío.</p>
             {message && <div className="auth-success-msg">{message}</div>}
             <form onSubmit={handleAuthSubmit}>
+              <div className="auth-field">
+                <label htmlFor="reset-email">CORREO ELECTRÓNICO</label>
+                <input id="reset-email" type="email" name="email" autoComplete="username" placeholder="correo@ejemplo.com" value={formData.email} onChange={handleChange} required />
+              </div>
               <div className="auth-field"><label htmlFor="reset-code">CÓDIGO DE VERIFICACIÓN</label><input id="reset-code" placeholder="000000" value={code} onChange={e=>setCode(e.target.value.replace(/\D/g, "").slice(0,6))} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required /></div>
               <div className="auth-field"><label>NUEVA CONTRASEÑA</label><input type="password" autoComplete="new-password" minLength={adminOnly?12:8} value={newPassword} onChange={e=>setNewPassword(e.target.value)} required /></div>
               <div className="auth-field"><label>CONFIRMAR CONTRASEÑA</label><input type="password" autoComplete="new-password" value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} required /></div>
@@ -266,6 +270,9 @@ const AuthModal = ({ isOpen, onClose, onLoginSuccess, adminOnly = false }) => {
 
               <button type="submit" className="auth-submit-btn">Enviar código</button>
             </form>
+            <div className="auth-switch-prompt">
+              <button type="button" style={{background:'transparent',border:0,color:'#145744',fontWeight:600,cursor:'pointer',padding:8}} onClick={()=>changeMode('reset')}>Ya tengo un código</button>
+            </div>
 
             <div className="auth-switch-prompt">
               <span onClick={() => changeMode('login')}>← Volver al inicio de sesión</span>
