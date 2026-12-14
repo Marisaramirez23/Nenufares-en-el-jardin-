@@ -296,7 +296,7 @@ app.post("/api/password/forgot",authLimit,wrap(async(req,res)=>{
   if(u){
     const code=String(randomInt(100000,1000000));
     const q=await pool.query("INSERT INTO admin_email_tests(key,digest,attempts,sent_at,expires_at) VALUES($1,$2,0,NOW(),NOW()+INTERVAL '5 minutes') ON CONFLICT(key) DO UPDATE SET digest=EXCLUDED.digest,attempts=0,sent_at=NOW(),expires_at=EXCLUDED.expires_at WHERE admin_email_tests.sent_at<NOW()-INTERVAL '60 seconds' RETURNING key",[key,codeDigest(key+":"+u.id,code)]);
-    if(q.rowCount) { try { await sendSecurityTest(u.email,code,true); } catch(e) { await pool.query("DELETE FROM admin_email_tests WHERE key=$1 AND digest=$2",[key,codeDigest(key+":"+u.id,code)]); throw e; } } else console.info("[recovery] resend cooldown");
+    if(q.rowCount) { try { await sendSecurityTest(u.email,code,true); } catch(e) { await pool.query("DELETE FROM admin_email_tests WHERE key=$1 AND digest=$2",[key,codeDigest(key+":"+u.id,code)]); await pool.query("UPDATE login_failures SET attempts=GREATEST(0,attempts-1) WHERE key=$1",[hash("reset-budget:"+key)]); console.error("[recovery] delivery failed",e.status||500); throw e; } } else console.info("[recovery] resend cooldown");
   }
   if(!u) console.info("[recovery] no matching account");
   res.json({message:"Si el correo está registrado, recibirás un código de recuperación."});
