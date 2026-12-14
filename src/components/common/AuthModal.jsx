@@ -15,6 +15,9 @@ const AuthModal = ({ isOpen, onClose, onLoginSuccess, adminOnly = false }) => {
     password: ''
   });
 
+  const [code,setCode]=useState('');
+  const [newPassword,setNewPassword]=useState('');
+  const [confirmPassword,setConfirmPassword]=useState('');
   const [acceptedTerms,setAcceptedTerms]=useState(false);
   const [message, setMessage] = useState('');
   const changeMode = (mode) => { setMessage(''); setAuthMode(mode); };
@@ -30,7 +33,8 @@ const AuthModal = ({ isOpen, onClose, onLoginSuccess, adminOnly = false }) => {
     if (e.currentTarget.dataset.busy) return;
     const form=e.currentTarget;form.dataset.busy='yes';setMessage('Conectando…');
     try {
-      if(authMode === 'forgot') {setMessage('La recuperación por correo no está configurada. Contacta al administrador.');return;}
+      if(authMode === 'forgot') {const result=await api('/password/forgot',{method:'POST',body:{email:formData.email}});setCode('');setNewPassword('');setConfirmPassword('');setAuthMode('reset');setMessage(result.message);return;}
+      if(authMode === 'reset') {if(newPassword!==confirmPassword) throw new Error('Las contraseñas no coinciden.');const result=await api('/password/reset',{method:'POST',body:{email:formData.email,code,password:newPassword}});setCode('');setNewPassword('');setConfirmPassword('');setFormData({...formData,password:''});setAuthMode('login');setMessage(result.message);return;}
       if(authMode === 'register') {
         const result=await api('/register',{method:'POST',body:{...formData,acceptedTerms,policyVersion:POLICY_VERSION}});
         setMessage(result.message);setAuthMode('login');setFormData({...formData,password:''});
@@ -87,7 +91,7 @@ const AuthModal = ({ isOpen, onClose, onLoginSuccess, adminOnly = false }) => {
                 </div>
               </div>
 
-              {!adminOnly && <div className="auth-links-row">
+              {<div className="auth-links-row">
                 <span className="forgot-link" onClick={() => changeMode('forgot')}>
                   ¿Olvidaste tu contraseña?
                 </span>
@@ -190,11 +194,26 @@ const AuthModal = ({ isOpen, onClose, onLoginSuccess, adminOnly = false }) => {
           </div>
         )}
 
+        {authMode === 'reset' && (
+          <div className="auth-form-container">
+            <h2>Nueva contraseña</h2>
+            <p className="auth-subtitle">Introduce el código enviado a {formData.email}. Caduca en cinco minutos.</p>
+            {message && <div className="auth-success-msg">{message}</div>}
+            <form onSubmit={handleAuthSubmit}>
+              <div className="auth-field"><label>CÓDIGO DE VERIFICACIÓN</label><input value={code} onChange={e=>setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required /></div>
+              <div className="auth-field"><label>NUEVA CONTRASEÑA</label><input type="password" autoComplete="new-password" minLength={adminOnly?12:8} value={newPassword} onChange={e=>setNewPassword(e.target.value)} required /></div>
+              <div className="auth-field"><label>CONFIRMAR CONTRASEÑA</label><input type="password" autoComplete="new-password" value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} required /></div>
+              <button type="submit" className="auth-submit-btn">Cambiar contraseña</button>
+            </form>
+            <div className="auth-switch-prompt"><span onClick={()=>changeMode('forgot')}>Solicitar otro código</span></div>
+            <div className="auth-switch-prompt"><span onClick={()=>changeMode('login')}>Volver al inicio de sesión</span></div>
+          </div>
+        )}
         {/* --- VISTA 3: RECUPERAR CONTRASEÑA --- */}
         {authMode === 'forgot' && (
           <div className="auth-form-container">
             <h2>Recuperar Contraseña</h2>
-            <p className="auth-subtitle">Contacta al administrador para recuperar el acceso a tu cuenta.</p>
+            <p className="auth-subtitle">Introduce tu correo registrado para recibir un código de recuperación.</p>
 
             {message && <div className="auth-success-msg">{message}</div>}
 
@@ -214,7 +233,7 @@ const AuthModal = ({ isOpen, onClose, onLoginSuccess, adminOnly = false }) => {
                 </div>
               </div>
 
-              <button type="submit" className="auth-submit-btn">Enviar instrucciones</button>
+              <button type="submit" className="auth-submit-btn">Enviar código</button>
             </form>
 
             <div className="auth-switch-prompt">
