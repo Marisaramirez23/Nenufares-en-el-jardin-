@@ -389,6 +389,12 @@ app.post("/api/password/reset",authLimit,wrap(async(req,res)=>{
       if(valid){
         await db.query("UPDATE usuarios SET password_hash=$1 WHERE id=$2",[await bcrypt.hash(password,12),u.id]);
         await db.query("DELETE FROM sesiones WHERE usuario_id=$1",[u.id]);
+        // A verified password reset clears only this account’s login budgets.
+        // IP limits and password-recovery limits remain in force.
+        const accountKeys = role === "admin"
+          ? [hash("admin:account:"+normalized),hash("admin:daily:"+normalized)]
+          : [hash("client:account:"+normalized)];
+        await db.query("DELETE FROM login_failures WHERE key=ANY($1::text[])",[accountKeys]);
       }
     }
     await db.query("COMMIT");
