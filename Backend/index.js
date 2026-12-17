@@ -532,11 +532,20 @@ app.put(
   }),
 );
 const product = productRow;
-const event = (r) => ({
+const eventCalendarDate = (date) => {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Merida", year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(new Date(date)).map(part => [part.type, part.value]));
+  return parts.year+"-"+parts.month+"-"+parts.day;
+};
+const event = (r) => {
+  const localDate = eventCalendarDate(r.inicio);
+  const [year, month, day] = localDate.split("-");
+  return {
   ...r.datos,
-  date: r.datos?.date || new Date(r.inicio).toISOString().slice(0,10),
-  finished: r.fin ? new Date(r.fin) <= new Date() : new Date(r.inicio).toISOString().slice(0,10) < new Intl.DateTimeFormat('en-CA',{timeZone:'America/Merida'}).format(new Date()),
-  day: String(new Date(r.inicio).getUTCDate()),
+  date: r.datos?.date || localDate,
+  finished: r.fin ? new Date(r.fin) <= new Date() : localDate < eventCalendarDate(new Date()),
+  day: String(Number(day)),
   month: [
     "ENE",
     "FEB",
@@ -550,8 +559,8 @@ const event = (r) => ({
     "OCT",
     "NOV",
     "DIC",
-  ][new Date(r.inicio).getUTCMonth()],
-  year: String(new Date(r.inicio).getUTCFullYear()),
+  ][Number(month)-1],
+  year,
   id: Number(r.id),
   title: r.titulo,
   description: r.descripcion || "",
@@ -565,7 +574,8 @@ const event = (r) => ({
     r.capacidad === null
       ? null
       : Math.max(0, r.capacidad - Number(r.reservados || 0)),
-});
+  };
+};
 const supplier = (r) => ({
   id: Number(r.id),
   name: r.nombre,
@@ -964,15 +974,17 @@ app.put(
             x.capacity < 1
           )
             fail("Evento inválido: revisa título, precio y cupo.");
-          // Date is kept in UI metadata and parsed explicitly for the relational timestamp.
-          const date = eventDate(x);
+          // Preserve the selected calendar date and store both times in local (Yucatán) time.
+          const calendarDate = eventDate(x).toISOString().slice(0,10);
+          let date = new Date(calendarDate+"T12:00:00Z");
           let finish = null;
           if (x.startTime || x.endTime) {
-            if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(x.startTime || "") || !/^([01]\d|2[0-3]):[0-5]\d$/.test(x.endTime || "") || x.endTime <= x.startTime) fail("Horario inválido.");
-            finish = new Date(date.toISOString().slice(0,10)+"T"+x.endTime+":00-06:00");
+            if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(x.startTime || "") || !/^([01]\d|2[0-3]):[0-5]\d$/.test(x.endTime || "") || x.endTime <= x.startTime) fail("Horario inválido: la hora final debe ser posterior a la inicial.");
+            date = new Date(calendarDate+"T"+x.startTime+":00-06:00");
+            finish = new Date(calendarDate+"T"+x.endTime+":00-06:00");
             x.time = x.startTime+" – "+x.endTime+" hrs";
           }
-          x.date = date.toISOString().slice(0,10);
+          x.date = calendarDate;
           if (x.image && !(typeof x.image === "string" && ((x.image.length <= 2000 && /^https:\/\//.test(x.image)) || (x.image.length <= 290000 && /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(x.image)) || /^\/images\/[\w./-]+$/.test(x.image)))) fail("Imagen de evento inválida.");
           const used = await db.query(
             "SELECT COALESCE(SUM(lugares),0) AS n FROM reservas WHERE evento_id=$1",
