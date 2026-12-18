@@ -32,6 +32,7 @@ pool.connect = async () => ({
 const { app, initialize } = await import("../Backend/index.js");
 await initialize();
 await initialize();
+await query("UPDATE eventos SET inicio=NOW()+make_interval(days=>7), fin=NOW()+make_interval(days=>7,hours=>8) WHERE id IN (1,2)");
 const server = app.listen(0, "127.0.0.1");
 await new Promise((r) => server.once("listening", r));
 const base = `http://127.0.0.1:${server.address().port}/api`,
