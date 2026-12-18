@@ -1181,7 +1181,7 @@ if (process.env.NODE_ENV !== "test") {
         );
       }
       const port = Number(process.env.PORT) || 4000;
-      app.listen(port, process.env.RENDER ? "0.0.0.0" : "127.0.0.1", () =>
+      app.listen(port, process.env.APP_HOST || (process.env.RENDER ? "0.0.0.0" : "127.0.0.1"), () =>
         console.log(
           `Servidor iniciado en puerto ${port} | PostgreSQL conectado`,
         ),

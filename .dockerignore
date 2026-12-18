@@ -1,0 +1,16 @@
+**/node_modules
+**/dist
+**/dist-ssr
+.git
+.github
+**/.env
+**/.env.*
+**/*.log
+**/.npmrc
+**/.DS_Store
+**/.local-backups
+**/conexion-local
+**/*.pem
+**/*.key
+**/.idea
+**/.vscode

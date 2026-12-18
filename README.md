@@ -2,6 +2,41 @@
 
 Tienda React + Vite y API Node.js/Express con PostgreSQL. El servidor publica también el frontend en producción. El código desplegado en Render está en la rama `render-postgres`.
 
+## Ejecutar con Docker (entorno de entrega y evaluación)
+
+Requisitos: Git, Docker Engine o Docker Desktop y Docker Compose v2.
+
+```bash
+git clone --branch render-postgres https://github.com/Yimpi03/Nenufares-en-el-jardin.
+cd Nenufares-en-el-jardin.
+```
+
+Crea un archivo `.env` en la raíz del proyecto con una contraseña **exclusiva para la base de datos local**. Ejemplo de estructura (sustituye el valor por una contraseña propia):
+
+```dotenv
+POSTGRES_PASSWORD=CAMBIA_ESTA_CONTRASENA_LOCAL
+```
+
+Inicia los contenedores:
+
+```bash
+docker compose up -d --build --wait
+docker compose ps
+```
+
+- Tienda: http://localhost:4000
+- Verificación de API y PostgreSQL: http://localhost:4000/api/health
+- El contenedor `app` ejecuta Express y sirve el frontend compilado de React.
+- El contenedor `db` ejecuta PostgreSQL 18 en una red interna; no expone su puerto al equipo anfitrión.
+- El volumen `postgres_data` conserva los datos entre reinicios.
+- El contenedor de aplicación se ejecuta sin privilegios de administrador.
+
+Consulta los registros con `docker compose logs -f app` y detén los servicios con `docker compose down`. No uses `down -v` si deseas conservar los datos.
+
+Para las pruebas locales, las credenciales de correo y pagos no se incluyen. La base de datos de Docker está aislada de la base de datos de producción. Nunca copies las credenciales de Render al entorno de evaluación.
+
+La configuración Docker es independiente del despliegue existente en Render, que continúa utilizando el entorno nativo de Node.js.
+
 ## Ejecutar localmente
 
 ```bash

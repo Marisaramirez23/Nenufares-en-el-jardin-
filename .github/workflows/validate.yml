@@ -26,3 +26,28 @@ jobs:
         run: npm test
       - name: Compilar frontend
         run: npm run build
+
+  docker-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Obtener código
+        uses: actions/checkout@v4
+      - name: Preparar contraseña temporal de PostgreSQL
+        run: echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+      - name: Validar Docker Compose
+        run: docker compose config --quiet
+      - name: Construir y ejecutar contenedores
+        run: docker compose up -d --build --wait --wait-timeout 180
+      - name: Validar API, base de datos y frontend
+        run: |
+          curl -fsS http://localhost:4000/api/health | node -e 'let s="";process.stdin.on("data",c=>s+=c);process.stdin.on("end",()=>{const r=JSON.parse(s);if(!r.success||r.database!=="nenufares_db")process.exit(1)})'
+          curl -fsS http://localhost:4000/api/catalog | node -e 'let s="";process.stdin.on("data",c=>s+=c);process.stdin.on("end",()=>{const r=JSON.parse(s);if(!Array.isArray(r.products)||!Array.isArray(r.events))process.exit(1)})'
+          curl -fsS http://localhost:4000/ >/dev/null
+          curl -fsS http://localhost:4000/gestion-privada >/dev/null
+      - name: Mostrar registros si falla
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Retirar contenedores temporales de CI
+        if: always()
+        run: docker compose down -v
