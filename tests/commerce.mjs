@@ -43,6 +43,7 @@ async function call(path, { method = "GET", body, cookie, headers = {} } = {}) {
       "Content-Type": "application/json",
       Origin: "http://localhost:5173",
       ...(cookie ? { Cookie: cookie } : {}),
+      ...(cookie?.startsWith("nenufares_admin_session=") ? { "X-Nenufares-Portal": "admin" } : {}),
       ...headers,
     },
     body: body ? JSON.stringify(body) : undefined,
@@ -82,7 +83,7 @@ try {
   );
   check(await call("/register", { method: "POST", body: user }), 201);
   check(await call("/register", { method: "POST", body: user }), 409);
-  const c = (await call("/login", { method: "POST", body: user })).cookie;
+  let c = (await call("/login", { method: "POST", body: user })).cookie;
   assert.ok(c);
   const u = (await query("SELECT * FROM usuarios WHERE email=$1", [user.email]))
     .rows[0];
@@ -116,6 +117,7 @@ try {
   const otherCookie = (await call("/login", { method: "POST", body: other }))
     .cookie;
   await query("UPDATE usuarios SET rol='admin' WHERE id=$1", [u.id]);
+  const adminLogin = await call("/admin/login", { method: "POST", body: user, headers: { "X-Nenufares-Portal": "admin" } }); check(adminLogin, 200); c = adminLogin.cookie; assert.ok(c?.startsWith("nenufares_admin_session="));
   // Social links: only business-approved HTTPS hosts and only admin writes.
   const fb = "https://www.facebook.com/nenufares-de-prueba";
   check(await call("/admin/module-text", {
